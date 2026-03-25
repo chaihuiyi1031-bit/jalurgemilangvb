@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <title>Jalur Gemilang</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; width: 100vw; height: 100vh; }
+        
+        #status-bar {
+            position: absolute; top: 20px; left: 20px; z-index: 1000;
+            background: rgba(15, 15, 15, 0.95); border: 1px solid #003366;
+            border-radius: 12px; color: #fff; width: 280px; padding: 15px;
+            box-shadow: 0 4px 25px rgba(0,0,0,0.8);
+        }
+        #toggle-min { position: absolute; right: 12px; top: 12px; cursor: pointer; color: #ffcc00; font-size: 24px; z-index: 1001; }
+        #status-bar.minimized { width: 44px; height: 44px; padding: 0; border-radius: 50%; border-color: #ffcc00; overflow: hidden; }
+        #status-content { transition: opacity 0.2s; }
+        #status-bar.minimized #status-content { opacity: 0; pointer-events: none; }
+        #min-icon { display: none; width: 100%; height: 100%; text-align: center; line-height: 44px; font-size: 20px; cursor: pointer; background: #111; }
+        #status-bar.minimized #min-icon { display: block; }
+
+        .btn-ctrl { 
+            width: 100%; background: transparent; border: 1px solid #ffcc00; 
+            color: #ffcc00; padding: 10px; border-radius: 6px; cursor: pointer;
+            font-size: 13px; font-weight: bold; margin-bottom: 12px;
+        }
+
+        #info-panel {
+            position: absolute; bottom: 5%; left: 50%;
+            transform: translateX(-50%) translateY(30px);
+            width: 90%; max-width: 1200px;
+            background: rgba(10, 10, 10, 0.96); border: 2px solid #ffcc00;
+            border-radius: 24px; padding: 35px; color: #fff;
+            opacity: 0; pointer-events: none; transition: all 0.5s cubic-bezier(0.19, 1, 0.22, 1);
+            backdrop-filter: blur(30px); z-index: 99;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        #info-panel.active { opacity: 1; transform: translateX(-50%) translateY(0); }
+        #info-panel.layout-6 { left: 72%; width: 35%; max-width: 500px; bottom: 50%; transform: translate(-50%, 50%); text-align: left; align-items: flex-start; }
+        #info-panel.layout-6.active { transform: translate(-50%, 50%); }
+
+        #info-title { margin: 0 0 25px 0; font-size: 42px; font-weight: 800; text-transform: uppercase; }
+        .desc-container { display: flex; justify-content: center; gap: 30px; width: 100%; flex-wrap: wrap; }
+        #info-panel.layout-6 .desc-container { flex-direction: column; }
+        .point-item { flex: 1; min-width: 280px; font-size: 28px; line-height: 1.4; background: rgba(255,255,255,0.03); padding: 20px; border-radius: 15px; border-left: 5px solid transparent; }
+        .highlight { font-weight: 700; }
+    </style>
+</head>
+<body>
+
+<div id="status-bar">
+    <div id="toggle-min" onclick="toggleMinimize()">−</div>
+    <div id="min-icon" onclick="toggleMinimize()">⚙️</div>
+    <div id="status-content">
+        <div style="font-size: 18px; color: #ffcc00; font-weight: bold; margin-bottom: 10px;">Jalur Gemilang</div>
+        <button class="btn-ctrl" onclick="toggleFullScreen()">SKRIN PENUH</button>
+        <div style="font-size: 12px; color: #bbb;">
+            ☝️ 1: Kuning | ✌️ 2: Biru | 🤟 3: Merah<br>
+            ✋ 4: Putih | 🖐️ 5: Bulan Sabit | 🤙 6: Bintang & Jalur (Aligned)
+        </div>
+    </div>
+</div>
+
+<div id="info-panel">
+    <h2 id="info-title">Tajuk</h2>
+    <div id="info-desc" class="desc-container"></div>
+</div>
+
+<div id="container"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+<script>
+    let scene, camera, renderer, particles, particleMeta = [];
+    let currentMode = 0;
+    const FLAG_URL = "https://2.bp.blogspot.com/-eebZvbZ1IVc/VAaQ9l_EpMI/AAAAAAAAKD8/rcoJeurNglc/s1600/Bendera%2BMalaysia%2B-%2BJalur%2BGemilang.png";
+
+    const DATA = {
+        1: { name: "Kuning (Diraja)", points: ["Melambangkan <span class='highlight'>kesetiaan kepada raja dan negara</span>.", "Melambangkan kedaulatan Raja Berperlembagaan."], uiHex: "#ffcc00" },
+        2: { name: "Biru Tua (Perpaduan)", points: ["Melambangkan <span class='highlight'>perpaduan rakyat</span> yang berbilang kaum.", "Bersatu padu dan berusaha memajukan ekonomi."], uiHex: "#3399ff" },
+        3: { name: "Merah (Keberanian)", points: ["Melambangkan <span class='highlight'>keberanian dan kegigihan</span> rakyat menghadapi cabaran."], uiHex: "#ff3333" },
+        4: { name: "Putih (Kesucian)", points: ["Melambangkan <span class='highlight'>kesucian dan keikhlasan</span>.", "Meningkatkan ketahanan rakyat yang beradab."], uiHex: "#ffffff" },
+        5: { name: "Bulan Sabit", points: ["Melambangkan <span class='highlight'>agama Islam</span> sebagai agama Persekutuan Malaysia."], uiHex: "#ffcc00" },
+        6: { name: "Bintang Pecah 14 dan 14 Jalur", points: ["Melambangkan perpaduan <span class='highlight'>13 buah negeri dan Kerajaan Persekutuan</span>."], uiHex: "#ffcc00" }
+    };
+
+    function toggleMinimize() { document.getElementById('status-bar').classList.toggle('minimized'); }
+    function toggleFullScreen() { if(!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
+
+    function init() {
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 1, 5000);
+        camera.position.z = 900;
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById('container').appendChild(renderer.domElement);
+
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.src = FLAG_URL;
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const w = 512, h = 256; canvas.width = w; canvas.height = h;
+            ctx.drawImage(img, 0, 0, w, h);
+            const data = ctx.getImageData(0,0,w,h).data;
+            const pos = [], col = [];
+
+            // 密集粒子步進 1.1
+            for(let y=0; y<h; y+=1.1){
+                for(let x=0; x<w; x+=1.1){
+                    let i = (Math.floor(y)*w + Math.floor(x))*4;
+                    if(data[i+3] > 150){
+                        let vx = (x - w/2) * 1.8, vy = -(y - h/2) * 1.8;
+                        pos.push(vx, vy, 0);
+                        let r = data[i], g = data[i+1], b = data[i+2];
+                        col.push(r/255, g/255, b/255);
+                        let gid = 0;
+                        if (r > 160 && g > 140 && b < 120) gid = 1; 
+                        else if (b > 80 && b > r) gid = 2;
+                        else if (r > 150 && g < 100 && b < 100) gid = 3;
+                        else if (r > 200 && g > 200 && b > 200) gid = 4;
+                        
+                        let type = gid;
+                        if(gid === 1) { 
+                            const starCenterX = 166, starCenterY = 64;
+                            const dx = x - starCenterX, dy = y - starCenterY;
+                            if (dx*dx + dy*dy < 2800) type = 7; 
+                            else type = 5; 
+                        }
+                        particleMeta.push({ ox:vx, oy:vy, type:type, r:r/255, g:g/255, b:b/255 });
+                    }
+                }
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+            particles = new THREE.Points(geo, new THREE.PointsMaterial({size: 2.5, vertexColors: true, transparent:true}));
+            scene.add(particles);
+            setupHandTracking();
+        };
+        animate();
+    }
+
+    function setupHandTracking() {
+        const hands = new Hands({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.85 });
+        hands.onResults(res => {
+            if (res.multiHandLandmarks && res.multiHandLandmarks.length > 0) {
+                const marks = res.multiHandLandmarks[0];
+                let f = [marks[8].y < marks[6].y, marks[12].y < marks[10].y, marks[16].y < marks[14].y, marks[20].y < marks[18].y];
+                let thumb = Math.hypot(marks[4].x - marks[17].x, marks[4].y - marks[17].y) > 0.15;
+                let count = f.filter(v => v).length;
+                let mode = 0;
+                if(thumb && count === 4) mode = 5; 
+                else if(thumb && f[3] && !f[0] && !f[1] && !f[2]) mode = 6; 
+                else mode = count;
+                if(currentMode !== mode) { currentMode = mode; updateUI(); }
+            } else { if(currentMode !== 0) { currentMode = 0; updateUI(); } }
+        });
+        const video = document.createElement('video');
+        new Camera(video, { onFrame: async () => { await hands.send({image: video}); }, width: 640, height: 480 }).start();
+    }
+
+    function updateUI() {
+        const panel = document.getElementById('info-panel');
+        const descContainer = document.getElementById('info-desc');
+        if (DATA[currentMode]) {
+            const config = DATA[currentMode];
+            document.getElementById('info-title').innerText = config.name;
+            document.getElementById('info-title').style.color = config.uiHex;
+            descContainer.innerHTML = "";
+            config.points.forEach(text => {
+                const item = document.createElement('div');
+                item.className = 'point-item'; item.style.borderLeftColor = config.uiHex;
+                item.innerHTML = text;
+                item.querySelectorAll('.highlight').forEach(h => h.style.color = config.uiHex);
+                descContainer.appendChild(item);
+            });
+            panel.style.borderColor = config.uiHex;
+            if(currentMode === 6) panel.classList.add('layout-6'); else panel.classList.remove('layout-6');
+            panel.classList.add('active');
+        } else { panel.classList.remove('active'); }
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        if(!particles) return;
+        const posAttr = particles.geometry.attributes.position;
+        const colAttr = particles.geometry.attributes.color;
+        for(let i=0; i<particleMeta.length; i++){
+            const m = particleMeta[i];
+            let tx = m.ox, ty = m.oy, tz = 0, br = 1.0;
+
+            if (currentMode >= 1 && currentMode <= 5) {
+                let isMatch = (m.type === currentMode);
+                if(currentMode === 1 && (m.type === 5 || m.type === 7)) isMatch = true;
+                if(currentMode === 5 && m.type === 5) isMatch = true; 
+                if (isMatch) { tx = m.ox * 0.8; ty = m.oy * 0.8 + 70; tz = 150; } else { tz = -500; br = 0.05; }
+            } 
+            else if (currentMode === 6) { 
+                if (m.type === 3 || m.type === 4) { // 紅白條紋中心在 -320
+                    tx = m.ox * 0.5 - 320; ty = m.oy * 0.5 - 180; tz = 0;
+                } else if (m.type === 7) { 
+                    // 星星對齊條紋中心 (-320) 並下移 1cm (+30)
+                    tx = m.ox * 1.2 - 126; 
+                    ty = m.oy * 1.2 + 30; 
+                    tz = 50;
+                } else { tz = -600; br = 0.05; }
+            } else { tx = m.ox; ty = m.oy; tz = 0; br = 1.0; }
+            
+            let cX = posAttr.getX(i), cY = posAttr.getY(i), cZ = posAttr.getZ(i);
+            posAttr.setXYZ(i, cX+(tx-cX)*0.1, cY+(ty-cY)*0.1, cZ+(tz-cZ)*0.1);
+            colAttr.setXYZ(i, m.r*br, m.g*br, m.b*br);
+        }
+        posAttr.needsUpdate = true; colAttr.needsUpdate = true;
+        renderer.render(scene, camera);
+    }
+    window.onload = init;
+</script>
+</body>
+</html>
